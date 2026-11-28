@@ -56,6 +56,8 @@ export default {
   sortCheckedTopTip: "Move currently checked hooks to the top",
   verboseHooksLabel: "Verbose hooks (static UI & menus)",
   verboseHooksTip: "Also capture static menu/settings labels when panels open (more hooks)",
+  rtlTypewriterLabel: "RTL typewriter direction (Arabic)",
+  rtlTypewriterTip: "Reveal TextMeshPro typewriter dialogue right-to-left; disable for incompatible games",
   qhShowAllActive: "Show all active hooks",
   qhShowAllActiveTip: "Also list saved active hooks for this game that haven't fired yet in this session",
   qhSavedBadge: "Saved",

@@ -843,7 +843,28 @@ unsafe extern "C" fn detour_canvas_will_render() {
             }));
         }
     }
+    let lifted = if embed::has_masked_max_visible() {
+        if let Some(_guard) = hooks::Enter::try_new() {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                MonoApi::get().map(|api| super::lift_masked_max_visible(api)).unwrap_or_default()
+            }))
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
     orig();
+    if !lifted.is_empty() {
+        if let Some(_guard) = hooks::Enter::try_new() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Some(api) = MonoApi::get() {
+                    super::restore_masked_max_visible(api, lifted);
+                }
+            }));
+        }
+    }
 }
 
 unsafe extern "C" fn detour_camera_pre_cull(cam: *mut c_void) {
@@ -862,17 +883,41 @@ unsafe extern "C" fn detour_camera_pre_cull(cam: *mut c_void) {
             }));
         }
     }
+    let lifted = if embed::has_masked_max_visible() {
+        if let Some(_guard) = hooks::Enter::try_new() {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                MonoApi::get().map(|api| super::lift_masked_max_visible(api)).unwrap_or_default()
+            }))
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
     orig(cam);
+    if !lifted.is_empty() {
+        if let Some(_guard) = hooks::Enter::try_new() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Some(api) = MonoApi::get() {
+                    super::restore_masked_max_visible(api, lifted);
+                }
+            }));
+        }
+    }
 }
 
 unsafe extern "C" fn detour_tmp_set_max_visible_chars(this: *mut c_void, value: i32) {
     let orig: unsafe extern "C" fn(*mut c_void, i32) = load_fn(&ORIG_TMP_SET_MAX_VISIBLE_CHARS);
     let adjusted = if let Some(_guard) = hooks::Enter::try_new() {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            match embed::handle_max_visible_chars(this as usize, value) {
+            let api = MonoApi::get();
+            match embed::handle_max_visible_chars(this as usize, value, || {
+                api.map(|a| a.gchandle_pin(this)).unwrap_or(0)
+            }) {
                 embed::MaxVisibleAction::SetValue(v) => v,
                 embed::MaxVisibleAction::SetTextAndValue { text, max_visible } => {
-                    if let Some(api) = MonoApi::get() {
+                    if let Some(api) = api {
                         super::apply_tmp_max_visible_text(api, this, &text);
                     }
                     max_visible

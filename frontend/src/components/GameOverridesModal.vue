@@ -36,6 +36,7 @@ const embedForm = reactive({
   nonBlocking: true,
   pendingText: "",
   verboseHooks: false,
+  rtlTypewriter: true,
 });
 
 const translatorForm = reactive({
@@ -103,6 +104,7 @@ async function onSave() {
         nonBlocking: Boolean(embedForm.nonBlocking),
         pendingText: (embedForm.pendingText || "").trim(),
         verboseHooks: Boolean(embedForm.verboseHooks),
+        rtlTypewriter: Boolean(embedForm.rtlTypewriter),
       };
   const fb = translatorForm.fallbackProvider === translatorForm.active ? "" : translatorForm.fallbackProvider;
   const to = useGlobalTranslator.value
@@ -205,6 +207,12 @@ async function onSave() {
                     <input v-model="embedForm.nonBlocking" type="checkbox" />
                     <span>{{ t("embNonBlocking") }}</span>
                   </label>
+                  <Tooltip :text="t('rtlTypewriterTip')">
+                    <label class="chk">
+                      <input v-model="embedForm.rtlTypewriter" type="checkbox" />
+                      <span>{{ t("rtlTypewriterLabel") }}</span>
+                    </label>
+                  </Tooltip>
                   <Tooltip :text="t('verboseHooksTip')">
                     <label class="chk">
                       <input v-model="embedForm.verboseHooks" type="checkbox" />

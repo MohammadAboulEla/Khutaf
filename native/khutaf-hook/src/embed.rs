@@ -30,6 +30,7 @@ const TYPEWRITER_DEBOUNCE: Duration = Duration::from_millis(180);
 const TYPEWRITER_WINDOW: Duration = Duration::from_millis(600);
 const MAX_DEBOUNCE_ENTRIES: usize = 64;
 const MAX_REAPPLY_TARGETS: usize = 64;
+const PLACEHOLDER_COOLDOWN: Duration = Duration::from_secs(5);
 
 struct DebounceEntry {
     hook_id: u64,
@@ -54,6 +55,7 @@ pub struct ReadyUpdate {
     pub gc_handle: usize,
     pub text: String,
     pub apply_font: bool,
+    pub force_reveal_all: bool,
 }
 
 struct AsyncTarget {
@@ -159,6 +161,7 @@ struct ComponentBudget {
     full_text: String,
     has_arabic: bool,
     masked_active: bool,
+    gc_handle: usize,
     last_revealed: i32,
 }
 
@@ -169,11 +172,13 @@ pub(crate) enum MaxVisibleAction {
 
 static COMPONENT_CTX: LazyLock<Mutex<HashMap<(u64, usize), ComponentEntry>>> = LazyLock::new(Default::default);
 static COMPONENT_CHAR_BUDGET: LazyLock<Mutex<HashMap<usize, ComponentBudget>>> = LazyLock::new(Default::default);
+static PLACEHOLDER_COMPONENTS: LazyLock<Mutex<HashMap<usize, Instant>>> = LazyLock::new(Default::default);
 static RECENT_TRANSLATIONS: LazyLock<Mutex<RecentCache>> = LazyLock::new(Default::default);
 static OWN_OUTPUTS: LazyLock<Mutex<OwnOutputs>> = LazyLock::new(Default::default);
 static HAS_OWN_OUTPUTS: AtomicBool = AtomicBool::new(false);
 static DISPLAY_MODE: AtomicU32 = AtomicU32::new(0);
 static STRIP_TYPEWRITER: AtomicBool = AtomicBool::new(false);
+static RTL_TYPEWRITER: AtomicBool = AtomicBool::new(true);
 static CLEAR_TEXT: AtomicBool = AtomicBool::new(false);
 static NON_BLOCKING: AtomicBool = AtomicBool::new(false);
 static VERBOSE_HOOKS: AtomicBool = AtomicBool::new(false);
@@ -183,6 +188,7 @@ static HAS_ASYNC_WORK: AtomicBool = AtomicBool::new(false);
 static HAS_ASYNC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static HAS_DEBOUNCE_WORK: AtomicBool = AtomicBool::new(false);
 static HAS_REAPPLY_PENDING: AtomicBool = AtomicBool::new(false);
+static HAS_MASKED_MAX_VISIBLE: AtomicBool = AtomicBool::new(false);
 static ASYNC: LazyLock<Mutex<AsyncState>> = LazyLock::new(Default::default);
 static DEBOUNCE: LazyLock<Mutex<HashMap<(u64, usize), DebounceEntry>>> = LazyLock::new(Default::default);
 type LastComponentTextMap = HashMap<(u64, usize), (String, Instant)>;
@@ -240,6 +246,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 pub fn set_settings(s: Settings) {
     DISPLAY_MODE.store(s.display_mode, Ordering::Relaxed);
     STRIP_TYPEWRITER.store(s.strip_typewriter_tags, Ordering::Relaxed);
+    RTL_TYPEWRITER.store(s.rtl_typewriter, Ordering::Relaxed);
     CLEAR_TEXT.store(s.clear_text, Ordering::Relaxed);
     NON_BLOCKING.store(s.non_blocking, Ordering::Relaxed);
     let prev_verbose = VERBOSE_HOOKS.swap(s.verbose_hooks, Ordering::Relaxed);
@@ -251,7 +258,16 @@ pub fn set_settings(s: Settings) {
     *SETTINGS.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(s);
     RECENT_TRANSLATIONS.lock().unwrap_or_else(|p| p.into_inner()).clear();
     COMPONENT_CTX.lock().unwrap_or_else(|p| p.into_inner()).clear();
-    COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    let old_handles: Vec<usize> = {
+        let mut map = COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner());
+        let handles = map.drain().filter_map(|(_, b)| (b.gc_handle != 0).then_some(b.gc_handle)).collect();
+        HAS_MASKED_MAX_VISIBLE.store(false, Ordering::Release);
+        handles
+    };
+    for h in old_handles {
+        free_gc_handle_later(h);
+    }
+    PLACEHOLDER_COMPONENTS.lock().unwrap_or_else(|p| p.into_inner()).clear();
     LAST_COMPONENT_TEXT.lock().unwrap_or_else(|p| p.into_inner()).clear();
 }
 
@@ -301,7 +317,17 @@ pub(crate) fn clear_component_text_len(component: usize) {
     if component == 0 {
         return;
     }
-    COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner()).remove(&component);
+    let old_handle = {
+        let mut map = COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner());
+        let h = map.remove(&component).map(|b| b.gc_handle).unwrap_or(0);
+        if h != 0 || HAS_MASKED_MAX_VISIBLE.load(Ordering::Relaxed) {
+            HAS_MASKED_MAX_VISIBLE.store(map.values().any(|b| b.masked_active), Ordering::Release);
+        }
+        h
+    };
+    if old_handle != 0 {
+        free_gc_handle_later(old_handle);
+    }
 }
 
 fn is_arabic_diacritic(c: char) -> bool {
@@ -448,6 +474,31 @@ pub(crate) fn build_rtl_typewriter_text(full_text: &str, reveal_chars: usize) ->
     out
 }
 
+fn record_placeholder_shown(component: usize) {
+    if component == 0 {
+        return;
+    }
+    let mut map = PLACEHOLDER_COMPONENTS.lock().unwrap_or_else(|p| p.into_inner());
+    if map.len() >= MAX_COMPONENT_CTX && !map.contains_key(&component) {
+        map.clear();
+    }
+    map.insert(component, Instant::now());
+}
+
+fn recently_showed_placeholder(component: usize) -> bool {
+    if component == 0 {
+        return false;
+    }
+    let mut map = PLACEHOLDER_COMPONENTS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(&at) = map.get(&component) {
+        if Instant::now().duration_since(at) <= PLACEHOLDER_COOLDOWN {
+            return true;
+        }
+        map.remove(&component);
+    }
+    false
+}
+
 pub(crate) fn record_component_text_len(
     component: usize,
     orig: &str,
@@ -457,7 +508,9 @@ pub(crate) fn record_component_text_len(
     if component == 0 {
         return;
     }
-    let orig_len = visible_char_count(orig).min(i32::MAX as usize) as i32;
+    let orig_trimmed = orig.trim();
+    let orig_len = visible_char_count(if orig_trimmed.is_empty() { orig } else { orig_trimmed })
+        .min(i32::MAX as usize) as i32;
     let out_len = visible_char_count(out).min(i32::MAX as usize) as i32;
     let out_base_len = out
         .split('\n')
@@ -465,93 +518,183 @@ pub(crate) fn record_component_text_len(
         .sum::<usize>()
         .min(i32::MAX as usize) as i32;
     let has_arabic = has_shaped_arabic_str(out);
-    let trigger_len = if showed_placeholder { 1 } else { orig_len };
-    let mut map = COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner());
-    if (has_arabic && out_base_len > 0 && orig_len > 0) || (out_len > trigger_len && trigger_len > 0) {
-        if map.len() >= MAX_COMPONENT_CTX && !map.contains_key(&component) {
-            map.clear();
+    let used_placeholder = showed_placeholder || recently_showed_placeholder(component);
+    let trigger_len = if used_placeholder { 1 } else { orig_len };
+    let mut evicted_handles: Vec<usize> = Vec::new();
+    {
+        let mut map = COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner());
+        if (has_arabic && out_base_len > 0 && orig_len > 0) || (out_len > trigger_len && trigger_len > 0) {
+            if map.len() >= MAX_COMPONENT_CTX && !map.contains_key(&component) {
+                evicted_handles.extend(map.drain().filter_map(|(_, b)| (b.gc_handle != 0).then_some(b.gc_handle)));
+            }
+            if let Some(prev) = map.insert(
+                component,
+                ComponentBudget {
+                    orig_len: trigger_len.max(1),
+                    out_len,
+                    arabic_base_len: out_base_len,
+                    full_text: if has_arabic { out.to_owned() } else { String::new() },
+                    has_arabic,
+                    masked_active: false,
+                    gc_handle: 0,
+                    last_revealed: -1,
+                },
+            ) {
+                if prev.gc_handle != 0 {
+                    evicted_handles.push(prev.gc_handle);
+                }
+            }
+        } else if let Some(prev) = map.remove(&component) {
+            if prev.gc_handle != 0 {
+                evicted_handles.push(prev.gc_handle);
+            }
         }
-        map.insert(
-            component,
-            ComponentBudget {
-                orig_len: trigger_len.max(1),
-                out_len,
-                arabic_base_len: out_base_len,
-                full_text: if has_arabic { out.to_owned() } else { String::new() },
-                has_arabic,
-                masked_active: false,
-                last_revealed: -1,
-            },
-        );
-    } else {
-        map.remove(&component);
+        if !evicted_handles.is_empty() || HAS_MASKED_MAX_VISIBLE.load(Ordering::Relaxed) {
+            HAS_MASKED_MAX_VISIBLE.store(map.values().any(|b| b.masked_active), Ordering::Release);
+        }
+    }
+    for h in evicted_handles {
+        free_gc_handle_later(h);
     }
 }
 
-pub(crate) fn handle_max_visible_chars(component: usize, requested: i32) -> MaxVisibleAction {
+pub(crate) fn has_masked_max_visible() -> bool {
+    HAS_MASKED_MAX_VISIBLE.load(Ordering::Acquire)
+}
+
+/// Returns pointers to pinned components currently masked for RTL typewriter reveal.
+pub(crate) fn snapshot_masked_components() -> Vec<usize> {
+    if !HAS_MASKED_MAX_VISIBLE.load(Ordering::Acquire) {
+        return Vec::new();
+    }
+    COMPONENT_CHAR_BUDGET
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .filter_map(|(&comp, b)| (b.masked_active && b.gc_handle != 0).then_some(comp))
+        .collect()
+}
+
+pub(crate) fn handle_max_visible_chars(
+    component: usize,
+    requested: i32,
+    pin_fn: impl FnOnce() -> usize,
+) -> MaxVisibleAction {
     if component == 0 {
         return MaxVisibleAction::SetValue(requested);
     }
-    let mut map = COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner());
-    let Some(budget) = map.get_mut(&component) else {
-        return MaxVisibleAction::SetValue(requested);
+    let frame_lift = FRAME_TICK_ACTIVE.load(Ordering::Acquire);
+    let mut needs_pin = false;
+    let mut old_handle = 0usize;
+
+    let first_pass = {
+        let mut map = COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(budget) = map.get_mut(&component) else {
+            return MaxVisibleAction::SetValue(requested);
+        };
+
+        if requested <= 0 {
+            budget.last_revealed = 0;
+            budget.masked_active = false;
+            old_handle = std::mem::take(&mut budget.gc_handle);
+            HAS_MASKED_MAX_VISIBLE.store(map.values().any(|b| b.masked_active), Ordering::Release);
+            Some(MaxVisibleAction::SetValue(requested))
+        } else if !RTL_TYPEWRITER.load(Ordering::Relaxed) || !budget.has_arabic {
+            if requested >= budget.orig_len && requested < budget.out_len {
+                Some(MaxVisibleAction::SetValue(99_999))
+            } else {
+                Some(MaxVisibleAction::SetValue(requested))
+            }
+        } else {
+            // Use the shorter of original and Arabic base lengths as the completion threshold so
+            // games counting up to either `textInfo.characterCount` (Arabic) or source length finish cleanly.
+            let effective_len = budget.orig_len.min(budget.arabic_base_len).max(1);
+            let arabic_k = if requested >= effective_len {
+                budget.arabic_base_len
+            } else {
+                (((requested as i64) * (budget.arabic_base_len as i64) + (effective_len as i64 - 1))
+                    / (effective_len as i64))
+                    .clamp(1, budget.arabic_base_len as i64) as i32
+            };
+
+            if requested >= effective_len || arabic_k >= budget.arabic_base_len {
+                budget.last_revealed = budget.arabic_base_len;
+                let was_masked = budget.masked_active;
+                budget.masked_active = false;
+                old_handle = std::mem::take(&mut budget.gc_handle);
+                let restored = if was_masked { Some(budget.full_text.clone()) } else { None };
+                HAS_MASKED_MAX_VISIBLE.store(map.values().any(|b| b.masked_active), Ordering::Release);
+                if let Some(text) = restored {
+                    Some(MaxVisibleAction::SetTextAndValue { text, max_visible: 99_999 })
+                } else {
+                    Some(MaxVisibleAction::SetValue(99_999))
+                }
+            } else if frame_lift && budget.gc_handle == 0 {
+                needs_pin = true;
+                None
+            } else {
+                let pass_value = if frame_lift && budget.gc_handle != 0 { requested } else { 99_999 };
+                if budget.masked_active && budget.last_revealed == arabic_k {
+                    Some(MaxVisibleAction::SetValue(pass_value))
+                } else {
+                    budget.last_revealed = arabic_k;
+                    budget.masked_active = true;
+                    HAS_MASKED_MAX_VISIBLE.store(true, Ordering::Release);
+                    let masked = build_rtl_typewriter_text(&budget.full_text, arabic_k as usize);
+                    Some(MaxVisibleAction::SetTextAndValue { text: masked, max_visible: pass_value })
+                }
+            }
+        }
     };
 
-    if requested <= 0 {
-        budget.last_revealed = 0;
-        return MaxVisibleAction::SetValue(requested);
+    if old_handle != 0 {
+        free_gc_handle_later(old_handle);
+    }
+    if let Some(action) = first_pass {
+        return action;
     }
 
-    if !budget.has_arabic {
-        if requested >= budget.orig_len && requested < budget.out_len {
-            return MaxVisibleAction::SetValue(99_999);
+    // Pin outside the lock so Mono/IL2CPP gchandle allocation never runs under COMPONENT_CHAR_BUDGET.
+    let pinned = if needs_pin { pin_fn() } else { 0 };
+    let mut unused_pin = 0usize;
+    let action = {
+        let mut map = COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(budget) = map.get_mut(&component) {
+            if pinned != 0 {
+                if budget.gc_handle == 0 {
+                    budget.gc_handle = pinned;
+                } else {
+                    unused_pin = pinned;
+                }
+            }
+            let effective_len = budget.orig_len.min(budget.arabic_base_len).max(1);
+            let arabic_k = (((requested as i64) * (budget.arabic_base_len as i64) + (effective_len as i64 - 1))
+                / (effective_len as i64))
+                .clamp(1, budget.arabic_base_len as i64) as i32;
+            let pass_value = if frame_lift && budget.gc_handle != 0 { requested } else { 99_999 };
+            if budget.masked_active && budget.last_revealed == arabic_k {
+                MaxVisibleAction::SetValue(pass_value)
+            } else {
+                budget.last_revealed = arabic_k;
+                budget.masked_active = true;
+                HAS_MASKED_MAX_VISIBLE.store(true, Ordering::Release);
+                let masked = build_rtl_typewriter_text(&budget.full_text, arabic_k as usize);
+                MaxVisibleAction::SetTextAndValue { text: masked, max_visible: pass_value }
+            }
+        } else {
+            unused_pin = pinned;
+            MaxVisibleAction::SetValue(requested)
         }
-        return MaxVisibleAction::SetValue(requested);
+    };
+    if unused_pin != 0 {
+        free_gc_handle_later(unused_pin);
     }
-
-    // Typing finished (or game explicitly set unlimited): restore clean unmasked Arabic once.
-    if requested >= budget.orig_len {
-        budget.last_revealed = budget.arabic_base_len;
-        if budget.masked_active {
-            budget.masked_active = false;
-            return MaxVisibleAction::SetTextAndValue {
-                text: budget.full_text.clone(),
-                max_visible: 99_999,
-            };
-        }
-        return MaxVisibleAction::SetValue(99_999);
-    }
-
-    // Proportional progress so Arabic finishes smoothly with the game's original pacing.
-    let arabic_k = (((requested as i64) * (budget.arabic_base_len as i64) + (budget.orig_len as i64 - 1))
-        / (budget.orig_len as i64))
-        .clamp(1, budget.arabic_base_len as i64) as i32;
-
-    if arabic_k >= budget.arabic_base_len {
-        budget.last_revealed = budget.arabic_base_len;
-        if budget.masked_active {
-            budget.masked_active = false;
-            return MaxVisibleAction::SetTextAndValue {
-                text: budget.full_text.clone(),
-                max_visible: 99_999,
-            };
-        }
-        return MaxVisibleAction::SetValue(99_999);
-    }
-
-    if budget.masked_active && budget.last_revealed == arabic_k {
-        return MaxVisibleAction::SetValue(99_999);
-    }
-
-    budget.last_revealed = arabic_k;
-    budget.masked_active = true;
-    let masked = build_rtl_typewriter_text(&budget.full_text, arabic_k as usize);
-    MaxVisibleAction::SetTextAndValue { text: masked, max_visible: 99_999 }
+    action
 }
 
 #[cfg(test)]
 fn adjust_max_visible_chars(component: usize, requested: i32) -> i32 {
-    match handle_max_visible_chars(component, requested) {
+    match handle_max_visible_chars(component, requested, || 0) {
         MaxVisibleAction::SetValue(v) | MaxVisibleAction::SetTextAndValue { max_visible: v, .. } => v,
     }
 }
@@ -722,6 +865,7 @@ fn enqueue_async_embed(
         return ProcessOutcome::KeepOriginal;
     }
     if showed_placeholder {
+        record_placeholder_shown(component);
         ProcessOutcome::Replace {
             text: cfg.pending_text.clone(),
             apply_font: !cfg.pending_text.is_ascii(),
@@ -778,6 +922,7 @@ pub(crate) fn flush_ready_debounced() {
                         gc_handle: entry.gc_handle,
                         text: out,
                         apply_font: true,
+                        force_reveal_all: false,
                     });
                     sync_async_flags(&st);
                     continue;
@@ -1402,6 +1547,7 @@ pub fn complete(req_id: u64, text: Option<String>) {
                             gc_handle: target.gc_handle,
                             text: out,
                             apply_font: true,
+                            force_reveal_all: target.showed_placeholder,
                         });
                     } else if target.gc_handle != 0 {
                         st.handles_to_free.push(target.gc_handle);
@@ -1427,6 +1573,7 @@ pub fn complete(req_id: u64, text: Option<String>) {
                         gc_handle: target.gc_handle,
                         text: target.raw_orig_text,
                         apply_font: false,
+                        force_reveal_all: true,
                     });
                 } else if target.gc_handle != 0 {
                     st.handles_to_free.push(target.gc_handle);
@@ -1483,6 +1630,7 @@ pub(crate) fn reap_expired_async() {
                     gc_handle: t.gc_handle,
                     text: t.raw_orig_text,
                     apply_font: false,
+                    force_reveal_all: true,
                 });
             } else if t.gc_handle != 0 {
                 st.handles_to_free.push(t.gc_handle);
@@ -1526,6 +1674,9 @@ pub fn release_all() {
     RECENT_TRANSLATIONS.lock().unwrap_or_else(|p| p.into_inner()).clear();
     COMPONENT_CTX.lock().unwrap_or_else(|p| p.into_inner()).clear();
     COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    HAS_MASKED_MAX_VISIBLE.store(false, Ordering::Release);
+    RTL_TYPEWRITER.store(true, Ordering::Relaxed);
+    PLACEHOLDER_COMPONENTS.lock().unwrap_or_else(|p| p.into_inner()).clear();
     LAST_COMPONENT_TEXT.lock().unwrap_or_else(|p| p.into_inner()).clear();
     PENDING_REAPPLY.lock().unwrap_or_else(|p| p.into_inner()).clear();
     HAS_REAPPLY_PENDING.store(false, Ordering::Release);
@@ -1544,6 +1695,9 @@ pub fn reset_for_session() {
     ENABLED_GEN.fetch_add(1, Ordering::AcqRel);
     COMPONENT_CTX.lock().unwrap_or_else(|p| p.into_inner()).clear();
     COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    HAS_MASKED_MAX_VISIBLE.store(false, Ordering::Release);
+    RTL_TYPEWRITER.store(true, Ordering::Relaxed);
+    PLACEHOLDER_COMPONENTS.lock().unwrap_or_else(|p| p.into_inner()).clear();
     LAST_COMPONENT_TEXT.lock().unwrap_or_else(|p| p.into_inner()).clear();
     PENDING_REAPPLY.lock().unwrap_or_else(|p| p.into_inner()).clear();
     HAS_REAPPLY_PENDING.store(false, Ordering::Release);
@@ -1740,29 +1894,79 @@ mod tests {
     fn handle_max_visible_chars_reveals_rtl_and_restores_clean_text_on_finish() {
         let _guard = test_guard();
         reset_for_session();
+        set_frame_tick_active(false);
         let ar = "\u{FE8E}\u{FE92}\u{FEA4}\u{FEAE}\u{FEE3}";
         record_component_text_len(0x5000, "Hello", ar, false);
 
-        assert!(matches!(handle_max_visible_chars(0x5000, 0), MaxVisibleAction::SetValue(0)));
-        match handle_max_visible_chars(0x5000, 2) {
+        assert!(matches!(handle_max_visible_chars(0x5000, 0, || 0), MaxVisibleAction::SetValue(0)));
+        assert!(!has_masked_max_visible());
+        match handle_max_visible_chars(0x5000, 2, || 0) {
             MaxVisibleAction::SetTextAndValue { text, max_visible } => {
                 assert_eq!(max_visible, 99_999);
                 assert_eq!(text, "<alpha=#00>\u{FE8E}\u{FE92}\u{FEA4}<alpha=#FF>\u{FEAE}\u{FEE3}");
             }
             _ => panic!("expected masked RTL text update"),
         }
-        // Same step again avoids redundant set_text.
-        assert!(matches!(handle_max_visible_chars(0x5000, 2), MaxVisibleAction::SetValue(99_999)));
+        assert!(has_masked_max_visible());
+        assert!(matches!(handle_max_visible_chars(0x5000, 2, || 0), MaxVisibleAction::SetValue(99_999)));
 
-        // Reaching orig_len restores clean unmasked text once.
-        match handle_max_visible_chars(0x5000, 5) {
+        // Reaching orig_len restores clean unmasked text once and clears mask flag.
+        match handle_max_visible_chars(0x5000, 5, || 0) {
             MaxVisibleAction::SetTextAndValue { text, max_visible } => {
                 assert_eq!(max_visible, 99_999);
                 assert_eq!(text, ar);
             }
             _ => panic!("expected clean restore on completion"),
         }
-        assert!(matches!(handle_max_visible_chars(0x5000, 5), MaxVisibleAction::SetValue(99_999)));
+        assert!(!has_masked_max_visible());
+        assert!(matches!(handle_max_visible_chars(0x5000, 5, || 0), MaxVisibleAction::SetValue(99_999)));
+
+        // With frame-tick lift active, m_maxVisibleCharacters retains true requested progress,
+        // pins the component while masked, and finishes cleanly at shorter Arabic length.
+        set_frame_tick_active(true);
+        record_component_text_len(0x5001, "Hello World!", ar, false);
+        match handle_max_visible_chars(0x5001, 1, || 77) {
+            MaxVisibleAction::SetTextAndValue { max_visible, .. } => assert_eq!(max_visible, 1),
+            _ => panic!("expected masked RTL update at step 1"),
+        }
+        assert!(has_masked_max_visible());
+        assert_eq!(snapshot_masked_components(), vec![0x5001]);
+        assert!(matches!(handle_max_visible_chars(0x5001, 1, || 99), MaxVisibleAction::SetValue(1)));
+        match handle_max_visible_chars(0x5001, 5, || 0) {
+            MaxVisibleAction::SetTextAndValue { text, max_visible } => {
+                assert_eq!(text, ar);
+                assert_eq!(max_visible, 99_999);
+            }
+            _ => panic!("expected clean restore at shorter Arabic length"),
+        }
+        assert!(!has_masked_max_visible());
+        assert!(snapshot_masked_components().is_empty());
+        let (_, frees) = take_async_work();
+        assert_eq!(frees, vec![77]);
+
+        // Disabling rtl_typewriter in settings bypasses <alpha=#00> masking completely.
+        set_settings(Settings { rtl_typewriter: false, ..Default::default() });
+        record_component_text_len(0x5002, "Hello", ar, false);
+        assert!(matches!(handle_max_visible_chars(0x5002, 2, || 88), MaxVisibleAction::SetValue(2)));
+        assert!(!has_masked_max_visible());
+
+        set_frame_tick_active(false);
+        set_settings(Settings { rtl_typewriter: true, ..Default::default() });
+        reset_for_session();
+    }
+
+    #[test]
+    fn placeholder_component_never_masks_on_subsequent_cache_hit() {
+        let _guard = test_guard();
+        reset_for_session();
+        let ar = "\u{FE8E}\u{FE92}\u{FEA4}\u{FEAE}\u{FEE3}";
+        // Simulate PendingText ("...") shown on component 0x6100, followed by a cache-hit set_text.
+        record_placeholder_shown(0x6100);
+        record_component_text_len(0x6100, "Clear all Magnum floors from raiders.", ar, false);
+
+        // Game typewriter capped at len("...") = 1..3 must reveal full text immediately, not 1 letter.
+        assert!(matches!(handle_max_visible_chars(0x6100, 1, || 0), MaxVisibleAction::SetValue(99_999)));
+        assert!(matches!(handle_max_visible_chars(0x6100, 3, || 0), MaxVisibleAction::SetValue(99_999)));
         reset_for_session();
     }
 

@@ -736,6 +736,8 @@ struct AsyncUnityCache {
     t_tmp_text: *mut c_void,
     m_tmp_force_mesh_0: *mut c_void,
     m_tmp_force_mesh_2: *mut c_void,
+    m_tmp_set_max_visible: *mut c_void,
+    f_tmp_max_visible_chars: *mut c_void,
     m_graphic_get_rt: *mut c_void,
     m_graphic_set_layout_dirty: *mut c_void,
     m_transform_get_parent: *mut c_void,
@@ -762,6 +764,8 @@ static ASYNC_UNITY_CACHE: LazyLock<Mutex<AsyncUnityCache>> = LazyLock::new(|| {
         t_tmp_text: std::ptr::null_mut(),
         m_tmp_force_mesh_0: std::ptr::null_mut(),
         m_tmp_force_mesh_2: std::ptr::null_mut(),
+        m_tmp_set_max_visible: std::ptr::null_mut(),
+        f_tmp_max_visible_chars: std::ptr::null_mut(),
         m_graphic_get_rt: std::ptr::null_mut(),
         m_graphic_set_layout_dirty: std::ptr::null_mut(),
         m_transform_get_parent: std::ptr::null_mut(),
@@ -865,6 +869,56 @@ fn resolve_setter_method(
     m
 }
 
+/// Temporarily lifts `TMP_Text.m_maxVisibleCharacters` to `99_999` on all RTL-masked
+/// components right before Unity renders canvases/meshes so `<alpha=#00>` tags control
+/// visibility while the field stays at the game's real requested count between frames.
+pub(crate) fn lift_masked_max_visible(rt: &dyn UnityRuntime) -> Vec<(*mut c_void, i32)> {
+    let comps = embed::snapshot_masked_components();
+    if comps.is_empty() {
+        return Vec::new();
+    }
+    let mut cache = ASYNC_UNITY_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    ensure_layout_meta(rt, &mut cache);
+    let field = cache.f_tmp_max_visible_chars;
+    if field.is_null() {
+        return Vec::new();
+    }
+    let mut lifted = Vec::with_capacity(comps.len());
+    for addr in comps {
+        let comp = addr as *mut c_void;
+        let comp_cls = rt.object_get_class(comp);
+        if !is_unity_object_alive(rt, &mut cache, comp, comp_cls) {
+            continue;
+        }
+        let mut saved: i32 = 99_999;
+        rt.field_get_value(comp, field, &mut saved as *mut i32 as *mut c_void);
+        if saved < 99_999 {
+            let mut unlimited: i32 = 99_999;
+            rt.field_set_value(comp, field, &mut unlimited as *mut i32 as *mut c_void);
+            lifted.push((comp, saved));
+        }
+    }
+    lifted
+}
+
+/// Restores `TMP_Text.m_maxVisibleCharacters` immediately after Unity finishes rendering
+/// canvases/meshes so inlined game reads always observe the game's true typewriter progress.
+pub(crate) fn restore_masked_max_visible(rt: &dyn UnityRuntime, lifted: Vec<(*mut c_void, i32)>) {
+    if lifted.is_empty() {
+        return;
+    }
+    let field = {
+        let cache = ASYNC_UNITY_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+        cache.f_tmp_max_visible_chars
+    };
+    if field.is_null() {
+        return;
+    }
+    for (comp, mut saved) in lifted {
+        rt.field_set_value(comp, field, &mut saved as *mut i32 as *mut c_void);
+    }
+}
+
 /// Writes masked/restored RTL typewriter text directly to a `TMP_Text` component
 /// (invoked under `hooks::Enter` so our `set_text` detour passes straight through).
 pub(crate) fn apply_tmp_max_visible_text(rt: &dyn UnityRuntime, comp: *mut c_void, text: &str) {
@@ -958,6 +1012,8 @@ fn ensure_layout_meta(rt: &dyn UnityRuntime, cache: &mut AsyncUnityCache) {
     if !t_tmp.is_null() {
         cache.m_tmp_force_mesh_0 = rt.find_method_in_hierarchy(t_tmp, "ForceMeshUpdate", 0);
         cache.m_tmp_force_mesh_2 = rt.find_method_in_hierarchy(t_tmp, "ForceMeshUpdate", 2);
+        cache.m_tmp_set_max_visible = rt.find_method_in_hierarchy(t_tmp, "set_maxVisibleCharacters", 1);
+        cache.f_tmp_max_visible_chars = rt.find_field_in_hierarchy(t_tmp, "m_maxVisibleCharacters");
     }
 }
 
@@ -1116,6 +1172,20 @@ pub(crate) fn flush_async_updates(rt: &dyn UnityRuntime) {
                 rt.object_get_class(layout_comp)
             };
             if !layout_cls.is_null() {
+                if u.force_reveal_all && is_tmp_hook(font_hook_id) {
+                    ensure_layout_meta(rt, &mut cache);
+                    if !cache.m_tmp_set_max_visible.is_null()
+                        && !cache.t_tmp_text.is_null()
+                        && rt.class_is_assignable_from(cache.t_tmp_text, layout_cls)
+                    {
+                        let mut unlimited: i32 = 99_999;
+                        let _ = rt.invoke(
+                            cache.m_tmp_set_max_visible,
+                            layout_comp,
+                            &mut [&mut unlimited as *mut i32 as *mut c_void],
+                        );
+                    }
+                }
                 if let Some(root_rt) =
                     prepare_component_layout(rt, &mut cache, layout_comp, layout_cls, font_hook_id)
                 {

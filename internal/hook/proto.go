@@ -61,6 +61,7 @@ type wireSettings struct {
 	FontFamily, FontDir, PendingText       string
 	ClearText, ChangeSize, StripTypewriter bool
 	NonBlocking, VerboseHooks              bool
+	RtlTypewriter                          bool
 	FontScale                              float32
 }
 
@@ -129,6 +130,7 @@ func (m *wireMsg) encode() []byte {
 		e.boolean(s.NonBlocking)
 		e.str(s.PendingText)
 		e.boolean(s.VerboseHooks)
+		e.boolean(s.RtlTypewriter)
 	case msgSetEmbed:
 		e.u64(m.HookID)
 		e.u64(m.Ctx)
@@ -233,6 +235,11 @@ func decodeBody(body []byte) (*wireMsg, error) {
 		s.PendingText = d.str()
 		if len(d.b) > 0 {
 			s.VerboseHooks = d.boolean()
+		}
+		if len(d.b) > 0 {
+			s.RtlTypewriter = d.boolean()
+		} else {
+			s.RtlTypewriter = true
 		}
 	case msgSetEmbed:
 		m.HookID, m.Ctx, m.Ctx2 = d.u64(), d.u64(), d.u64()

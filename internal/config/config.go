@@ -29,6 +29,7 @@ type EmbedSettings struct {
 	NonBlocking         bool    `json:"nonBlocking"`         // return immediately and update next frame
 	PendingText         string  `json:"pendingText"`         // empty keeps original while translating
 	VerboseHooks        bool    `json:"verboseHooks"`        // opt-in OnEnable hooks for static menus & prefab UI
+	RtlTypewriter       bool    `json:"rtlTypewriter"`       // reveal TMP typewriter Arabic right-to-left via alpha masking
 }
 
 // LLMSettings configures an OpenAI-compatible chat completion endpoint.
@@ -194,6 +195,7 @@ func Default() Config {
 			StripTypewriterTags: true,
 			NonBlocking:         true,
 			PendingText:         "",
+			RtlTypewriter:       true,
 		},
 		Translator: TranslatorSettings{
 			Active: "bing",

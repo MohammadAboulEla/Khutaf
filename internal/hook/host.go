@@ -326,6 +326,7 @@ func (h *Host) SettingsEx(pid uint32, s EmbedSettings) {
 		NonBlocking:     s.NonBlocking,
 		PendingText:     s.PendingText,
 		VerboseHooks:    s.VerboseHooks,
+		RtlTypewriter:   s.RtlTypewriter,
 	}
 	ps.mu.Lock()
 	ps.lastSettings = &ws

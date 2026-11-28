@@ -132,6 +132,7 @@ func (s *Session) pushEmbedSettings(pid uint32) {
 		NonBlocking:         cfg.NonBlocking,
 		PendingText:         pending,
 		VerboseHooks:        cfg.VerboseHooks,
+		RtlTypewriter:       cfg.RtlTypewriter,
 	})
 }
 

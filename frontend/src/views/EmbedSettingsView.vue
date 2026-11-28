@@ -87,6 +87,7 @@ const form = reactive({
   nonBlocking: true,
   pendingText: "",
   verboseHooks: false,
+  rtlTypewriter: true,
 });
 
 watch(
@@ -115,6 +116,7 @@ const isDirty = computed(() => {
     Boolean(form.stripTypewriterTags) !== Boolean(saved.stripTypewriterTags) ||
     Boolean(form.nonBlocking) !== Boolean(saved.nonBlocking) ||
     Boolean(form.verboseHooks) !== Boolean(saved.verboseHooks) ||
+    Boolean(form.rtlTypewriter) !== (saved.rtlTypewriter ?? true) ||
     form.pendingText.trim() !== (saved.pendingText || "").trim()
   );
 });
@@ -143,6 +145,7 @@ function onSave() {
       nonBlocking: form.nonBlocking,
       pendingText: form.pendingText.trim(),
       verboseHooks: Boolean(form.verboseHooks),
+      rtlTypewriter: Boolean(form.rtlTypewriter),
     },
   });
 }
@@ -330,6 +333,12 @@ function onSave() {
               <input v-model="form.nonBlocking" type="checkbox" />
               <span>{{ t("embNonBlocking") }}</span>
             </label>
+            <Tooltip :text="t('rtlTypewriterTip')">
+              <label class="chk">
+                <input v-model="form.rtlTypewriter" type="checkbox" />
+                <span>{{ t("rtlTypewriterLabel") }}</span>
+              </label>
+            </Tooltip>
             <Tooltip :text="t('verboseHooksTip')">
               <label class="chk">
                 <input v-model="form.verboseHooks" type="checkbox" />
