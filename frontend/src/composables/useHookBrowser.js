@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { usePinnedHookSort } from "./usePinnedHookSort.js";
+import { stripRichTextTags } from "../utils/hookLabels.js";
 
 const normPath = (p) => (p || "").toLowerCase().replace(/\//g, "\\");
 
@@ -194,11 +195,17 @@ export function useHookBrowser({
 
   function getHookHistoryList(h) {
     if (h.savedOnly) {
-      return h.sample ? [{ text: h.sample, atMs: 0 }] : [];
+      const cleanSample = stripRichTextTags(h.sample);
+      return cleanSample ? [{ text: cleanSample, atMs: 0 }] : [];
     }
     const list = historySource.value[h.key];
-    if (Array.isArray(list) && list.length) return list;
-    const cur = outputsSource.value[h.key] || h.lastText;
+    if (Array.isArray(list) && list.length) {
+      return list.map((item) => ({
+        ...item,
+        text: stripRichTextTags(item.text),
+      }));
+    }
+    const cur = stripRichTextTags(outputsSource.value[h.key] || h.lastText);
     return cur ? [{ text: cur, atMs: h.lastSeenMs || 0 }] : [];
   }
 
@@ -234,12 +241,14 @@ export function useHookBrowser({
     // Search filter (current text + full temporary history + GameObject path + name/code/ctx).
     const annotated = [];
     for (const h of catFiltered) {
-      const currentText = h.savedOnly ? h.sample || "" : outputsSource.value[h.key] || h.lastText || "";
+      const rawCurrentText = h.savedOnly ? h.sample || "" : outputsSource.value[h.key] || h.lastText || "";
+      const currentText = stripRichTextTags(rawCurrentText);
       const hist = getHookHistoryList(h);
       let matchedHistory = "";
 
       if (q) {
         const curLow = currentText.toLowerCase();
+        const rawLow = rawCurrentText.toLowerCase();
         const nameLow = (h.hookName || "").toLowerCase();
         const codeLow = (h.hookCode || "").toLowerCase();
         const pathLow = (h.objectPath || h.path || "").toLowerCase();
@@ -247,6 +256,7 @@ export function useHookBrowser({
 
         const directMatch =
           curLow.includes(q) ||
+          rawLow.includes(q) ||
           nameLow.includes(q) ||
           codeLow.includes(q) ||
           pathLow.includes(q) ||

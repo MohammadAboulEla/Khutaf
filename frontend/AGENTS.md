@@ -27,6 +27,7 @@ The UI is strictly a Windows desktop Wails v2 (WebView2) interface built with Vu
 3. **Bilingual Parity (`i18n/ar.js`, `i18n/en.js`):** Every new UI key must be added to both `ar.js` and `en.js` with matching `{placeholders}` (enforced by `messages.test.js`). Check `simple` vs `advanced` visibility (`useUiMode.js`) when adding controls.
 4. **Provider Registry Sync:** `src/utils/providers.js` (`TRADITIONAL_PROVIDERS`, `ALL_PROVIDERS`) must match Go's `translator.BuildProvider` (`internal/translator/manager.go`) and `traditional.New` (`internal/translator/traditional/common.go`).
 5. **Custom Tooltips Only (`Tooltip.vue`):** Every tooltip in the UI MUST use the reusable `<Tooltip>` component (`frontend/src/components/Tooltip.vue`). Never use native HTML `title` or `:title` attributes on elements.
+6. **No Auto-Check Hook Presets in HookBrowser:** Keep "Dialogue Only" and "Dialogue + UI" auto-enable buttons hidden in HookBrowser.vue; smart hook classification is used for category tabs/sorting only, not one-click auto-enabling.
 
 ## Verification
 

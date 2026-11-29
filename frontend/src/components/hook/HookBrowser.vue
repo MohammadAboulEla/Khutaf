@@ -292,83 +292,8 @@ defineExpose({
 
 <template>
   <section class="hb-root" :class="[`v-${variant}`, { frozen }]">
-    <!-- Top Controls: Presets & Toggles -->
+    <!-- Top Controls: Category Chips, Toggles & Search -->
     <div class="hb-controls">
-      <div class="hb-presets-row">
-        <div class="hb-presets">
-          <Tooltip :text="t('hbPresetDialogueTip')">
-            <button
-              class="preset-btn primary"
-              type="button"
-              :disabled="presetBusy || !status.attached"
-              @click="onApplyPreset('dialogue')"
-            >
-              <Icon name="Sparkles" :size="11" />
-              <span>{{ t("hbPresetDialogue") }}</span>
-            </button>
-          </Tooltip>
-          <Tooltip :text="t('hbPresetDialogueUiTip')">
-            <button
-              class="preset-btn"
-              type="button"
-              :disabled="presetBusy || !status.attached"
-              @click="onApplyPreset('dialogue_ui')"
-            >
-              <Icon name="Layers" :size="11" />
-              <span>{{ t("hbPresetDialogueUi") }}</span>
-            </button>
-          </Tooltip>
-          <button
-            v-if="counts.active > 0"
-            class="preset-btn subtle"
-            type="button"
-            :disabled="presetBusy || !status.attached"
-            @click="onApplyPreset('disable_all')"
-          >
-            <Icon name="X" :size="11" />
-            <span>{{ t("hbPresetDisableAll") }}</span>
-          </button>
-          <button
-            v-if="lastPresetUndo"
-            class="preset-btn undo"
-            type="button"
-            :disabled="presetBusy"
-            @click="onUndoPreset"
-          >
-            <Icon name="RotateCcw" :size="11" />
-            <span>{{ t("hbUndo") }}</span>
-          </button>
-        </div>
-
-        <div class="hb-right-tools">
-          <Tooltip :text="t('hbFreezeTip')">
-            <button
-              class="tool-btn"
-              :class="{ on: frozen }"
-              type="button"
-              @click="toggleFreeze"
-            >
-              <Icon :name="frozen ? 'Play' : 'Pause'" :size="11" />
-              <span v-if="variant !== 'picker'">{{ frozen ? t("hbUnfreeze") : t("hbFreeze") }}</span>
-            </button>
-          </Tooltip>
-
-          <Tooltip :text="t('hbSortCycleTip')">
-            <button
-              class="tool-btn"
-              :class="{ dirty: sortMode === 'pinned' && needsSort }"
-              type="button"
-              @click="cycleSortMode"
-            >
-              <Icon name="ArrowUpDown" :size="11" />
-              <span>{{ sortModeLabel() }}</span>
-            </button>
-          </Tooltip>
-
-          <slot name="toolbar-extra" />
-        </div>
-      </div>
-
       <!-- Category Filter Chips -->
       <div class="hb-chips-row">
         <div class="hb-chips" role="tablist">
@@ -431,6 +356,27 @@ defineExpose({
         </div>
 
         <div class="hb-toggles">
+          <button
+            v-if="counts.active > 0"
+            class="preset-btn subtle"
+            type="button"
+            :disabled="presetBusy || !status.attached"
+            @click="onApplyPreset('disable_all')"
+          >
+            <Icon name="X" :size="11" />
+            <span>{{ t("hbPresetDisableAll") }}</span>
+          </button>
+          <button
+            v-if="lastPresetUndo"
+            class="preset-btn undo"
+            type="button"
+            :disabled="presetBusy"
+            @click="onUndoPreset"
+          >
+            <Icon name="RotateCcw" :size="11" />
+            <span>{{ t("hbUndo") }}</span>
+          </button>
+
           <Tooltip :text="t('verboseHooksTip')">
             <label
               class="mini-pill"
@@ -488,6 +434,35 @@ defineExpose({
           >
             <Icon name="X" :size="11" />
           </button>
+        </div>
+
+        <div class="hb-right-tools">
+          <Tooltip :text="t('hbFreezeTip')">
+            <button
+              class="tool-btn"
+              :class="{ on: frozen }"
+              type="button"
+              :aria-label="frozen ? t('hbUnfreeze') : t('hbFreeze')"
+              @click="toggleFreeze"
+            >
+              <Icon name="Snowflake" :size="12" />
+              <span v-if="variant !== 'picker'">{{ frozen ? t("hbUnfreeze") : t("hbFreeze") }}</span>
+            </button>
+          </Tooltip>
+
+          <Tooltip :text="t('hbSortCycleTip')">
+            <button
+              class="tool-btn"
+              :class="{ dirty: sortMode === 'pinned' && needsSort }"
+              type="button"
+              @click="cycleSortMode"
+            >
+              <Icon name="ArrowUpDown" :size="11" />
+              <span>{{ sortModeLabel() }}</span>
+            </button>
+          </Tooltip>
+
+          <slot name="toolbar-extra" />
         </div>
       </div>
 
@@ -632,7 +607,7 @@ defineExpose({
                 <span>{{ h._matchedHistory }}</span>
               </div>
 
-              <div class="hb-meta-line">
+              <div v-if="variant !== 'picker'" class="hb-meta-line">
                 <Tooltip :text="h.objectPath || h.hookName || h.hookCode" mono>
                   <span class="hb-title">
                     {{ formatHookPrimaryTitle(h, lang) }}
@@ -848,8 +823,9 @@ defineExpose({
 .tool-btn {
   display: inline-flex;
   align-items: center;
+  flex: none;
   gap: 4px;
-  height: 25px;
+  height: 29px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -858,6 +834,7 @@ defineExpose({
   font: inherit;
   font-size: 11px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
 }
 .tool-btn:hover {

@@ -79,6 +79,17 @@ export function getHookCategoryMeta(category, lang = "en") {
 }
 
 /**
+ * Strips Unity / TextMeshPro rich-text tags (e.g. <color=#FFF>, </color>, <#FFF>, <size=120%>, <b>)
+ * for clean UI display and search in the hook browser without altering in-game translation payloads.
+ */
+export function stripRichTextTags(text) {
+  if (!text) return "";
+  return String(text)
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/?[a-zA-Z][a-zA-Z0-9_-]*(?:=[^<>]*)?(?:\s+[^<>]*)?>|<#[0-9a-fA-F]{3,8}>/g, "");
+}
+
+/**
  * Formats a compact relative timestamp (e.g. "now", "4s", "2m").
  */
 export function formatRelativeAgo(atMs, nowMs = Date.now(), lang = "en") {

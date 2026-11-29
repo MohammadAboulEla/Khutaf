@@ -88,6 +88,7 @@ const activeCount = computed(() =>
 );
 
 const activeDisplayMode = computed(() => config.value?.embed?.displayMode ?? 0);
+const activeTextAlign = computed(() => Number(config.value?.embed?.textAlign || 0));
 const fontScaleLabel = computed(() => `${Number(config.value?.embed?.fontSizeRelative || 1).toFixed(1)}x`);
 
 async function setDisplayMode(mode) {
@@ -95,6 +96,14 @@ async function setDisplayMode(mode) {
   await saveConfig({
     ...config.value,
     embed: { ...config.value.embed, displayMode: mode },
+  });
+}
+
+async function setTextAlign(align) {
+  if (!config.value) return;
+  await saveConfig({
+    ...config.value,
+    embed: { ...config.value.embed, textAlign: align },
   });
 }
 
@@ -216,43 +225,80 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 
           <!-- Compact In-Game Live Session Strip -->
           <div v-if="status.attached" class="session-strip">
-            <div class="seg">
-              <button
-                type="button"
-                class="seg-btn"
-                :class="{ active: activeDisplayMode === 0 }"
-                @click="setDisplayMode(0)"
-              >
-                {{ t("qhModeAr") }}
-              </button>
-              <button
-                type="button"
-                class="seg-btn"
-                :class="{ active: activeDisplayMode === 1 }"
-                @click="setDisplayMode(1)"
-              >
-                {{ t("qhModeBoth") }}
-              </button>
-              <button
-                type="button"
-                class="seg-btn"
-                :class="{ active: activeDisplayMode === 3 }"
-                @click="setDisplayMode(3)"
-              >
-                {{ t("qhModeOri") }}
-              </button>
+            <div class="seg-group">
+              <Tooltip :text="t('embDisplayMode')" placement="bottom">
+                <div class="seg">
+                  <button
+                    type="button"
+                    class="seg-btn"
+                    :class="{ active: activeDisplayMode === 0 }"
+                    @click="setDisplayMode(0)"
+                  >
+                    {{ t("qhModeAr") }}
+                  </button>
+                  <button
+                    type="button"
+                    class="seg-btn"
+                    :class="{ active: activeDisplayMode === 1 }"
+                    @click="setDisplayMode(1)"
+                  >
+                    {{ t("qhModeBoth") }}
+                  </button>
+                  <button
+                    type="button"
+                    class="seg-btn"
+                    :class="{ active: activeDisplayMode === 3 }"
+                    @click="setDisplayMode(3)"
+                  >
+                    {{ t("qhModeOri") }}
+                  </button>
+                </div>
+              </Tooltip>
+            </div>
+
+            <div class="seg-group">
+              <Tooltip :text="t('embTextAlign')" placement="bottom">
+                <div class="seg">
+                  <button
+                    type="button"
+                    class="seg-btn"
+                    :class="{ active: activeTextAlign === 0 }"
+                    @click="setTextAlign(0)"
+                  >
+                    {{ t("qhAlignAuto") }}
+                  </button>
+                  <button
+                    type="button"
+                    class="seg-btn"
+                    :class="{ active: activeTextAlign === 1 }"
+                    @click="setTextAlign(1)"
+                  >
+                    {{ t("qhAlignRight") }}
+                  </button>
+                  <button
+                    type="button"
+                    class="seg-btn"
+                    :class="{ active: activeTextAlign === 2 }"
+                    @click="setTextAlign(2)"
+                  >
+                    {{ t("qhAlignCenter") }}
+                  </button>
+                </div>
+              </Tooltip>
             </div>
 
             <div class="strip-right">
-              <button
-                class="strip-pill"
-                :class="{ warn: status.paused }"
-                type="button"
-                @click="togglePause"
-              >
-                <Icon :name="status.paused ? 'Play' : 'Pause'" :size="11" />
-                <span>{{ status.paused ? t("qhResume") : t("qhPause") }}</span>
-              </button>
+              <Tooltip :text="t('hkTogglePause')" placement="bottom">
+                <button
+                  class="strip-pill"
+                  :class="{ warn: status.paused }"
+                  type="button"
+                  :aria-label="status.paused ? t('qhResume') : t('qhPause')"
+                  @click="togglePause"
+                >
+                  <Icon :name="status.paused ? 'Play' : 'Pause'" :size="12" />
+                </button>
+              </Tooltip>
 
               <Tooltip :text="t('qhFontScaleTip')" placement="bottom">
                 <div class="font-stepper">
@@ -493,6 +539,17 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   padding: 6px 12px;
   background: color-mix(in oklab, var(--paper) 65%, var(--bg));
   border-bottom: 1px solid var(--border);
+}
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.seg-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  white-space: nowrap;
 }
 .seg {
   display: inline-flex;

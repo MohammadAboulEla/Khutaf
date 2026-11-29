@@ -6,6 +6,7 @@ import {
   formatObjectPath,
   formatHookPrimaryTitle,
   getHookCategoryMeta,
+  stripRichTextTags,
   formatRelativeAgo,
 } from "./hookLabels.js";
 import { formatFriendlyError } from "./friendlyErrors.js";
@@ -55,6 +56,10 @@ describe("formatHookLabel", () => {
     assert.equal(getHookCategoryMeta("speaker", "en").label, "Speaker");
     assert.equal(formatRelativeAgo(10_000, 11_500, "en"), "now");
     assert.equal(formatRelativeAgo(10_000, 22_000, "ar"), "منذ 12ث");
+    assert.equal(stripRichTextTags("<COLOR=#FFFEC1>M</COLOR>ISSION CONTROL"), "MISSION CONTROL");
+    assert.equal(stripRichTextTags("Good morning, <color=#FFFEC1>Boss</color>."), "Good morning, Boss.");
+    assert.equal(stripRichTextTags("<#FF0000>Alert</color><br>Line 2"), "Alert Line 2");
+    assert.equal(stripRichTextTags("5 < 10 and 20 > 15"), "5 < 10 and 20 > 15");
   });
 });
 
