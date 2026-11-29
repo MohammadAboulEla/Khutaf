@@ -133,6 +133,7 @@ func (s *Session) pushEmbedSettings(pid uint32) {
 		PendingText:         pending,
 		VerboseHooks:        cfg.VerboseHooks,
 		RtlTypewriter:       cfg.RtlTypewriter,
+		TextAlign:           uint32(max(0, cfg.TextAlign)),
 	})
 }
 

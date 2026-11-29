@@ -57,7 +57,7 @@ type wireMsg struct {
 }
 
 type wireSettings struct {
-	WaitMs, DisplayMode                    uint32
+	WaitMs, DisplayMode, TextAlign         uint32
 	FontFamily, FontDir, PendingText       string
 	ClearText, ChangeSize, StripTypewriter bool
 	NonBlocking, VerboseHooks              bool
@@ -131,6 +131,7 @@ func (m *wireMsg) encode() []byte {
 		e.str(s.PendingText)
 		e.boolean(s.VerboseHooks)
 		e.boolean(s.RtlTypewriter)
+		e.u32(s.TextAlign)
 	case msgSetEmbed:
 		e.u64(m.HookID)
 		e.u64(m.Ctx)
@@ -240,6 +241,9 @@ func decodeBody(body []byte) (*wireMsg, error) {
 			s.RtlTypewriter = d.boolean()
 		} else {
 			s.RtlTypewriter = true
+		}
+		if len(d.b) >= 4 {
+			s.TextAlign = d.u32()
 		}
 	case msgSetEmbed:
 		m.HookID, m.Ctx, m.Ctx2 = d.u64(), d.u64(), d.u64()

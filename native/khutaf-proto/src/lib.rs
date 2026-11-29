@@ -48,6 +48,7 @@ pub struct Settings {
     pub pending_text: String,
     pub verbose_hooks: bool,
     pub rtl_typewriter: bool,
+    pub text_align: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -150,6 +151,7 @@ impl Msg {
                 e.str(&s.pending_text);
                 e.bool(s.verbose_hooks);
                 e.bool(s.rtl_typewriter);
+                e.u32(s.text_align);
             }
             Msg::SetEmbed { hook_id, ctx, ctx2, on } => {
                 e.u64(*hook_id);
@@ -215,6 +217,7 @@ impl Msg {
                 pending_text: d.str()?,
                 verbose_hooks: if d.pos < d.buf.len() { d.bool()? } else { false },
                 rtl_typewriter: if d.pos < d.buf.len() { d.bool()? } else { true },
+                text_align: if d.pos + 4 <= d.buf.len() { d.u32()? } else { 0 },
             }),
             kind::SET_EMBED => Msg::SetEmbed { hook_id: d.u64()?, ctx: d.u64()?, ctx2: d.u64()?, on: d.bool()? },
             kind::EMBED_RESPONSE => {
@@ -310,6 +313,7 @@ mod tests {
                 pending_text: "...".into(),
                 verbose_hooks: true,
                 rtl_typewriter: true,
+                text_align: 1,
             }),
             Msg::SetEmbed { hook_id: 7, ctx: 0, ctx2: 0, on: true },
             Msg::EmbedResponse { req_id: 9, text: Some("ok".into()) },

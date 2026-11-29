@@ -37,6 +37,7 @@ const embedForm = reactive({
   pendingText: "",
   verboseHooks: false,
   rtlTypewriter: true,
+  textAlign: 0,
 });
 
 const translatorForm = reactive({
@@ -105,6 +106,7 @@ async function onSave() {
         pendingText: (embedForm.pendingText || "").trim(),
         verboseHooks: Boolean(embedForm.verboseHooks),
         rtlTypewriter: Boolean(embedForm.rtlTypewriter),
+        textAlign: Number(embedForm.textAlign) || 0,
       };
   const fb = translatorForm.fallbackProvider === translatorForm.active ? "" : translatorForm.fallbackProvider;
   const to = useGlobalTranslator.value
@@ -157,6 +159,15 @@ async function onSave() {
                     <option :value="1">{{ t("embOptOriTrans") }}</option>
                     <option :value="2">{{ t("embOptTransOri") }}</option>
                     <option :value="3">{{ t("embOptOriOnly") }}</option>
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span class="lbl">{{ t("embTextAlign") }}</span>
+                  <select v-model.number="embedForm.textAlign" class="input">
+                    <option :value="0">{{ t("embAlignDefault") }}</option>
+                    <option :value="1">{{ t("embAlignRight") }}</option>
+                    <option :value="2">{{ t("embAlignCenter") }}</option>
                   </select>
                 </label>
 

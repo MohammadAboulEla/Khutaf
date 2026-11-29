@@ -39,6 +39,8 @@ struct LayoutMethods {
     m_set_wrap_mode: *mut c_void,
     m_get_word_wrap: *mut c_void,
     m_set_word_wrap: *mut c_void,
+    m_get_alignment: *mut c_void,
+    m_set_alignment: *mut c_void,
 }
 
 struct FontState {
@@ -60,6 +62,7 @@ struct FontState {
     bundle_handles: Vec<usize>,
     os_handles: Vec<usize>,
     scaled: HashMap<usize, u32>,
+    orig_alignments: HashMap<usize, i32>,
     fallback_attached: HashSet<usize>,
 }
 
@@ -85,6 +88,7 @@ static STATE: LazyLock<Mutex<FontState>> = LazyLock::new(|| {
         bundle_handles: Vec::new(),
         os_handles: Vec::new(),
         scaled: HashMap::new(),
+        orig_alignments: HashMap::new(),
         fallback_attached: HashSet::new(),
     })
 });
@@ -1482,6 +1486,41 @@ fn read_rect_width(
     Some(rect[2].abs())
 }
 
+/// Computes the target alignment enum integer for `text_align` (`0=default`, `1=right`,
+/// `2=center`) while preserving existing vertical alignment flags/rows.
+fn compute_target_alignment(hook_id: u64, orig_align: i32, text_align: u32) -> i32 {
+    if text_align == 0 {
+        return orig_align;
+    }
+    if is_tmp_hook(hook_id) {
+        // TMPro.TextAlignmentOptions: vertical bits reside in !0xFF, horizontal bits in 0x01..0x04.
+        let vert = if (orig_align & !0xFF) != 0 { orig_align & !0xFF } else { 0x100 };
+        return match text_align {
+            1 => vert | 0x04,
+            2 => vert | 0x02,
+            _ => orig_align,
+        };
+    }
+    if is_ui_text_hook(hook_id) {
+        // UnityEngine.TextAnchor: 0..=8 in row-major order (Upper/Middle/Lower x Left/Center/Right).
+        let row = orig_align.clamp(0, 8) / 3;
+        return match text_align {
+            1 => row * 3 + 2,
+            2 => row * 3 + 1,
+            _ => orig_align,
+        };
+    }
+    if hook_id == HOOK_TEXTMESH_SET_TEXT {
+        // UnityEngine.TextAlignment: 0=Left, 1=Center, 2=Right.
+        return match text_align {
+            1 => 2,
+            2 => 1,
+            _ => orig_align,
+        };
+    }
+    orig_align
+}
+
 fn ensure_text_layout(
     rt: &dyn UnityRuntime,
     st: &mut FontState,
@@ -1490,7 +1529,10 @@ fn ensure_text_layout(
     text: &str,
 ) {
     let relax_multiline = matches!(embed::current_display_mode(), 1 | 2) || text.contains('\n');
-    if !is_tmp_hook(hook_id) && !relax_multiline {
+    let text_align = embed::current_text_align();
+    let comp_key = component as usize;
+    let has_saved_align = st.orig_alignments.contains_key(&comp_key);
+    if !is_tmp_hook(hook_id) && !relax_multiline && text_align == 0 && !has_saved_align {
         return;
     }
     let comp_cls = rt.object_get_class(component);
@@ -1523,6 +1565,8 @@ fn ensure_text_layout(
                 m_set_wrap_mode: rt.find_method_in_hierarchy(comp_cls, "set_textWrappingMode", 1),
                 m_get_word_wrap: rt.find_method_in_hierarchy(comp_cls, "get_enableWordWrapping", 0),
                 m_set_word_wrap: rt.find_method_in_hierarchy(comp_cls, "set_enableWordWrapping", 1),
+                m_get_alignment: rt.find_method_in_hierarchy(comp_cls, "get_alignment", 0),
+                m_set_alignment: rt.find_method_in_hierarchy(comp_cls, "set_alignment", 1),
                 ..Default::default()
             }
         } else if is_ui_text_hook(hook_id) {
@@ -1530,6 +1574,15 @@ fn ensure_text_layout(
                 resolved: true,
                 m_get_v_overflow: rt.find_method_in_hierarchy(comp_cls, "get_verticalOverflow", 0),
                 m_set_v_overflow: rt.find_method_in_hierarchy(comp_cls, "set_verticalOverflow", 1),
+                m_get_alignment: rt.find_method_in_hierarchy(comp_cls, "get_alignment", 0),
+                m_set_alignment: rt.find_method_in_hierarchy(comp_cls, "set_alignment", 1),
+                ..Default::default()
+            }
+        } else if hook_id == HOOK_TEXTMESH_SET_TEXT {
+            LayoutMethods {
+                resolved: true,
+                m_get_alignment: rt.find_method_in_hierarchy(comp_cls, "get_alignment", 0),
+                m_set_alignment: rt.find_method_in_hierarchy(comp_cls, "set_alignment", 1),
                 ..Default::default()
             }
         } else {
@@ -1543,6 +1596,23 @@ fn ensure_text_layout(
     };
     if !methods.resolved {
         return;
+    }
+
+    if text_align != 0 || has_saved_align {
+        if let Some(cur_align) = read_i32_prop(rt, component, methods.m_get_alignment) {
+            if st.orig_alignments.len() >= MAX_SCALED_CACHE && !st.orig_alignments.contains_key(&comp_key) {
+                st.orig_alignments.clear();
+            }
+            let orig_align = *st.orig_alignments.entry(comp_key).or_insert(cur_align);
+            let mut target_align = compute_target_alignment(hook_id, orig_align, text_align);
+            if cur_align != target_align && !methods.m_set_alignment.is_null() {
+                let _ = rt.invoke(
+                    methods.m_set_alignment,
+                    component,
+                    &mut [&mut target_align as *mut i32 as *mut c_void],
+                );
+            }
+        }
     }
 
     if is_tmp_hook(hook_id) {
@@ -1628,6 +1698,30 @@ fn ensure_text_layout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compute_target_alignment_preserves_vertical_and_restores_original() {
+        use super::super::{HOOK_TMP_SET_TEXT, HOOK_UI_TEXT_SET_TEXT};
+
+        // TMP_Text: TopLeft (0x101) -> TopRight (0x104) / Top (0x102), Left (0x201) -> Right (0x204) / Center (0x202).
+        assert_eq!(compute_target_alignment(HOOK_TMP_SET_TEXT, 0x101, 0), 0x101);
+        assert_eq!(compute_target_alignment(HOOK_TMP_SET_TEXT, 0x101, 1), 0x104);
+        assert_eq!(compute_target_alignment(HOOK_TMP_SET_TEXT, 0x101, 2), 0x102);
+        assert_eq!(compute_target_alignment(HOOK_TMP_SET_TEXT, 0x201, 1), 0x204);
+        assert_eq!(compute_target_alignment(HOOK_TMP_SET_TEXT, 0x201, 2), 0x202);
+
+        // UI.Text: UpperLeft (0) -> UpperRight (2) / UpperCenter (1), MiddleLeft (3) -> MiddleRight (5) / MiddleCenter (4).
+        assert_eq!(compute_target_alignment(HOOK_UI_TEXT_SET_TEXT, 0, 0), 0);
+        assert_eq!(compute_target_alignment(HOOK_UI_TEXT_SET_TEXT, 0, 1), 2);
+        assert_eq!(compute_target_alignment(HOOK_UI_TEXT_SET_TEXT, 0, 2), 1);
+        assert_eq!(compute_target_alignment(HOOK_UI_TEXT_SET_TEXT, 3, 1), 5);
+        assert_eq!(compute_target_alignment(HOOK_UI_TEXT_SET_TEXT, 3, 2), 4);
+
+        // TextMesh: Left (0) -> Right (2) / Center (1).
+        assert_eq!(compute_target_alignment(HOOK_TEXTMESH_SET_TEXT, 0, 0), 0);
+        assert_eq!(compute_target_alignment(HOOK_TEXTMESH_SET_TEXT, 0, 1), 2);
+        assert_eq!(compute_target_alignment(HOOK_TEXTMESH_SET_TEXT, 0, 2), 1);
+    }
 
     #[test]
     fn resolve_font_paths_finds_windows_fonts() {

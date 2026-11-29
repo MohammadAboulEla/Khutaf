@@ -177,6 +177,7 @@ static RECENT_TRANSLATIONS: LazyLock<Mutex<RecentCache>> = LazyLock::new(Default
 static OWN_OUTPUTS: LazyLock<Mutex<OwnOutputs>> = LazyLock::new(Default::default);
 static HAS_OWN_OUTPUTS: AtomicBool = AtomicBool::new(false);
 static DISPLAY_MODE: AtomicU32 = AtomicU32::new(0);
+static TEXT_ALIGN: AtomicU32 = AtomicU32::new(0);
 static STRIP_TYPEWRITER: AtomicBool = AtomicBool::new(false);
 static RTL_TYPEWRITER: AtomicBool = AtomicBool::new(true);
 static CLEAR_TEXT: AtomicBool = AtomicBool::new(false);
@@ -245,6 +246,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 
 pub fn set_settings(s: Settings) {
     DISPLAY_MODE.store(s.display_mode, Ordering::Relaxed);
+    TEXT_ALIGN.store(s.text_align, Ordering::Relaxed);
     STRIP_TYPEWRITER.store(s.strip_typewriter_tags, Ordering::Relaxed);
     RTL_TYPEWRITER.store(s.rtl_typewriter, Ordering::Relaxed);
     CLEAR_TEXT.store(s.clear_text, Ordering::Relaxed);
@@ -289,6 +291,10 @@ pub(crate) fn take_verbose_scan_pending() -> bool {
 
 pub(crate) fn current_display_mode() -> u32 {
     DISPLAY_MODE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn current_text_align() -> u32 {
+    TEXT_ALIGN.load(Ordering::Relaxed)
 }
 
 pub(crate) fn visible_char_count(s: &str) -> usize {
@@ -1675,6 +1681,7 @@ pub fn release_all() {
     COMPONENT_CTX.lock().unwrap_or_else(|p| p.into_inner()).clear();
     COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner()).clear();
     HAS_MASKED_MAX_VISIBLE.store(false, Ordering::Release);
+    TEXT_ALIGN.store(0, Ordering::Relaxed);
     RTL_TYPEWRITER.store(true, Ordering::Relaxed);
     PLACEHOLDER_COMPONENTS.lock().unwrap_or_else(|p| p.into_inner()).clear();
     LAST_COMPONENT_TEXT.lock().unwrap_or_else(|p| p.into_inner()).clear();
@@ -1696,6 +1703,7 @@ pub fn reset_for_session() {
     COMPONENT_CTX.lock().unwrap_or_else(|p| p.into_inner()).clear();
     COMPONENT_CHAR_BUDGET.lock().unwrap_or_else(|p| p.into_inner()).clear();
     HAS_MASKED_MAX_VISIBLE.store(false, Ordering::Release);
+    TEXT_ALIGN.store(0, Ordering::Relaxed);
     RTL_TYPEWRITER.store(true, Ordering::Relaxed);
     PLACEHOLDER_COMPONENTS.lock().unwrap_or_else(|p| p.into_inner()).clear();
     LAST_COMPONENT_TEXT.lock().unwrap_or_else(|p| p.into_inner()).clear();

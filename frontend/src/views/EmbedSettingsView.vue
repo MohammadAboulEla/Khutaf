@@ -88,6 +88,7 @@ const form = reactive({
   pendingText: "",
   verboseHooks: false,
   rtlTypewriter: true,
+  textAlign: 0,
 });
 
 watch(
@@ -117,6 +118,7 @@ const isDirty = computed(() => {
     Boolean(form.nonBlocking) !== Boolean(saved.nonBlocking) ||
     Boolean(form.verboseHooks) !== Boolean(saved.verboseHooks) ||
     Boolean(form.rtlTypewriter) !== (saved.rtlTypewriter ?? true) ||
+    Number(form.textAlign || 0) !== Number(saved.textAlign || 0) ||
     form.pendingText.trim() !== (saved.pendingText || "").trim()
   );
 });
@@ -146,6 +148,7 @@ function onSave() {
       pendingText: form.pendingText.trim(),
       verboseHooks: Boolean(form.verboseHooks),
       rtlTypewriter: Boolean(form.rtlTypewriter),
+      textAlign: Number(form.textAlign) || 0,
     },
   });
 }
@@ -210,6 +213,15 @@ function onSave() {
             <option :value="1">{{ t("embOptOriTrans") }}</option>
             <option :value="2">{{ t("embOptTransOri") }}</option>
             <option :value="3">{{ t("embOptOriOnly") }}</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="lbl">{{ t("embTextAlign") }}</span>
+          <select v-model.number="form.textAlign" class="input">
+            <option :value="0">{{ t("embAlignDefault") }}</option>
+            <option :value="1">{{ t("embAlignRight") }}</option>
+            <option :value="2">{{ t("embAlignCenter") }}</option>
           </select>
         </label>
 
@@ -295,6 +307,7 @@ function onSave() {
               :style="{
                 fontFamily: form.fontFamily ? `'${form.fontFamily}', sans-serif` : 'inherit',
                 fontSize: `${Math.round(14 * (form.changeFontSize ? Number(form.fontSizeRelative) || 1 : 1))}px`,
+                textAlign: form.textAlign === 2 ? 'center' : 'right',
               }"
             >
               {{ t("embFontPreview") }}

@@ -53,6 +53,7 @@ type EmbedSettings struct {
 	PendingText         string // shown immediately while async translation runs; empty keeps original
 	VerboseHooks        bool
 	RtlTypewriter       bool
+	TextAlign           uint32
 }
 
 // HookInfo describes a discovered text thread.

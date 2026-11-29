@@ -30,6 +30,7 @@ type EmbedSettings struct {
 	PendingText         string  `json:"pendingText"`         // empty keeps original while translating
 	VerboseHooks        bool    `json:"verboseHooks"`        // opt-in OnEnable hooks for static menus & prefab UI
 	RtlTypewriter       bool    `json:"rtlTypewriter"`       // reveal TMP typewriter Arabic right-to-left via alpha masking
+	TextAlign           int     `json:"textAlign"`           // 0 default (game), 1 right, 2 center
 }
 
 // LLMSettings configures an OpenAI-compatible chat completion endpoint.

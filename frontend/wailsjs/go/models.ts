@@ -298,6 +298,7 @@ export namespace config {
 	    pendingText: string;
 	    verboseHooks: boolean;
 	    rtlTypewriter: boolean;
+	    textAlign: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new EmbedSettings(source);
@@ -320,6 +321,7 @@ export namespace config {
 	        this.pendingText = source["pendingText"];
 	        this.verboseHooks = source["verboseHooks"];
 	        this.rtlTypewriter = source["rtlTypewriter"];
+	        this.textAlign = source["textAlign"];
 	    }
 	}
 	export class Config {
