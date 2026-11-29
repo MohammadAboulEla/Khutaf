@@ -66,12 +66,12 @@ flowchart LR
 | `0x04` `Text` | DLL → Host | `hook_id (u64)`, `ctx (u64)`, `ctx2 (u64)`, `text (str)` |
 | `0x05` `EmbedRequest` | DLL → Host | `req_id (u64)`, `hook_id (u64)`, `ctx (u64)`, `ctx2 (u64)`, `text (str)` |
 | `0x06` `Log` | DLL → Host | `level (u8: 0..3)`, `msg (str)` (also carries `[telemetry\|...]`, `[meta\|<hook_id>\|<ctx_hex>\|<ctx2_hex>] <path>`, and `[perf] ...`) |
-| `0x81` `Settings` | Host → DLL | `wait_ms`, `display_mode`, `font_family`, `font_dir`, `clear_text`, `change_font_size`, `font_scale`, `strip_typewriter_tags`, `non_blocking`, `pending_text`, optional trailing `verbose_hooks` |
+| `0x81` `Settings` | Host → DLL | `wait_ms`, `display_mode`, `font_family`, `font_dir`, `clear_text`, `change_font_size`, `font_scale`, `strip_typewriter_tags`, `non_blocking`, `pending_text`, optional trailing `verbose_hooks`, `rtl_typewriter`, `text_align` |
 | `0x82` `SetEmbed` | Host → DLL | `hook_id (u64)`, `ctx (u64)`, `ctx2 (u64)`, `on (bool)` |
 | `0x83` `EmbedResponse` | Host → DLL | `req_id (u64)`, `has_text (bool)`, optional `text (str)` (`false`/`None` keeps original) |
 | `0x84` `Detach` | Host → DLL | *(empty)* |
 
-> Note: `Settings` reads `verbose_hooks` conditionally if trailing bytes remain in the frame (`if d.pos < d.buf.len()` / `if len(d.b) > 0`), preserving backward decoding compatibility.
+> Note: `Settings` reads `verbose_hooks`, `rtl_typewriter` (default `true`), and `text_align` (default `0`) conditionally if trailing bytes remain in the frame, preserving backward decoding compatibility.
 
 ### 2.2 Wails Event Contract
 
